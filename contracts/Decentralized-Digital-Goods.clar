@@ -14,6 +14,12 @@
 (define-data-var next-token-id uint u1)
 (define-data-var platform-fee-percentage uint u250)
 
+
+(define-constant err-auction-not-found (err u109))
+(define-constant err-auction-ended (err u110))
+(define-constant err-auction-not-ended (err u111))
+(define-constant err-bid-too-low (err u112))
+
 (define-map goods-metadata
   uint
   {
@@ -272,5 +278,100 @@
     (asserts! (is-eq tx-sender (get creator metadata)) err-unauthorized)
     (map-set royalty-recipients token-id new-recipients)
     (ok true)
+  )
+)
+
+
+(define-map auctions
+  uint
+  {
+    token-id: uint,
+    seller: principal,
+    starting-price: uint,
+    current-bid: uint,
+    current-bidder: (optional principal),
+    end-block: uint,
+    active: bool
+  }
+)
+
+(define-map auction-bids
+  {auction-id: uint, bidder: principal}
+  uint
+)
+
+(define-data-var next-auction-id uint u1)
+
+(define-read-only (get-auction (auction-id uint))
+  (map-get? auctions auction-id)
+)
+
+(define-read-only (get-user-bid (auction-id uint) (bidder principal))
+  (map-get? auction-bids {auction-id: auction-id, bidder: bidder})
+)
+
+(define-public (create-auction (token-id uint) (starting-price uint) (duration uint))
+  (let (
+    (auction-id (var-get next-auction-id))
+    (current-owner (unwrap! (nft-get-owner? digital-good token-id) err-not-found))
+  )
+    (asserts! (is-eq tx-sender current-owner) err-unauthorized)
+    (asserts! (> starting-price u0) err-invalid-price)
+    (asserts! (> duration u0) err-invalid-price)
+    (map-set auctions auction-id {
+      token-id: token-id,
+      seller: tx-sender,
+      starting-price: starting-price,
+      current-bid: starting-price,
+      current-bidder: none,
+      end-block: (+ stacks-block-height duration),
+      active: true
+    })
+    (var-set next-auction-id (+ auction-id u1))
+    (ok auction-id)
+  )
+)
+
+(define-public (place-bid (auction-id uint) (bid-amount uint))
+  (let (
+    (auction (unwrap! (map-get? auctions auction-id) err-auction-not-found))
+    (previous-bid (default-to u0 (map-get? auction-bids {auction-id: auction-id, bidder: tx-sender})))
+  )
+    (asserts! (get active auction) err-auction-ended)
+    (asserts! (< stacks-block-height (get end-block auction)) err-auction-ended)
+    (asserts! (> bid-amount (get current-bid auction)) err-bid-too-low)
+    (try! (stx-transfer? bid-amount tx-sender (as-contract tx-sender)))
+    (if (> previous-bid u0)
+      (try! (as-contract (stx-transfer? previous-bid tx-sender tx-sender)))
+      true
+    )
+    (map-set auction-bids {auction-id: auction-id, bidder: tx-sender} bid-amount)
+    (map-set auctions auction-id (merge auction {
+      current-bid: bid-amount,
+      current-bidder: (some tx-sender)
+    }))
+    (ok true)
+  )
+)
+
+(define-public (finalize-auction (auction-id uint))
+  (let (
+    (auction (unwrap! (map-get? auctions auction-id) err-auction-not-found))
+    (winner (get current-bidder auction))
+  )
+    (asserts! (get active auction) err-auction-not-found)
+    (asserts! (>= stacks-block-height (get end-block auction)) err-auction-not-ended)
+    (match winner
+      bidder (begin
+        (try! (as-contract (stx-transfer? (get current-bid auction) tx-sender (get seller auction))))
+        (try! (nft-transfer? digital-good (get token-id auction) (get seller auction) bidder))
+        (map-set auctions auction-id (merge auction {active: false}))
+        (ok bidder)
+      )
+      (begin
+        (map-set auctions auction-id (merge auction {active: false}))
+        (ok (get seller auction))
+      )
+    )
   )
 )
