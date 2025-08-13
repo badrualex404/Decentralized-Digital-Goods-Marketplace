@@ -10,6 +10,7 @@ A comprehensive smart contract for selling digital goods as NFTs with built-in r
 - 🏪 **Marketplace Functions**: List, purchase, and transfer digital goods
 - 💎 **Collection Management**: Track user collections and ownership history
 - 🔧 **Platform Fees**: Configurable platform fees for marketplace operations
+- ⭐ **Rating & Reputation System**: Verified buyer ratings and reviews for digital goods
 
 ## 🚀 Getting Started
 
@@ -64,6 +65,27 @@ Copy the contract code into `contracts/Decentralized-Digital-Goods.clar`
   (some u1000)             ;; expires at block
   "Commercial usage allowed" ;; terms
 )
+```
+
+### Rating Digital Goods
+
+```clarity
+;; Only verified purchasers can rate
+(contract-call? .Rating-System rate-digital-good
+  u1                        ;; token-id
+  u5                        ;; rating (1-5 stars)
+  "Amazing digital art!"    ;; review text
+)
+```
+
+### Checking Ratings
+
+```clarity
+;; Get overall rating for a digital good
+(contract-call? .Rating-System get-token-rating u1)
+
+;; Check if user has purchased (required for rating)
+(contract-call? .Rating-System has-purchased u1 'SP123...)
 ```
 
 ## 🔍 Read-Only Functions
